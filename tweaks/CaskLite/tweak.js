@@ -23,21 +23,68 @@ let scheduled = false;
 let stopTicker = null;
 
 const isActive = () => switchOn && enabled;
+// ---------- Диагностика и доступ к свойствам ----------
 
-// Ключ: адрес объекта из description (остальной текст меняется вместе
-// с frame и alpha). Требуется проверка в реальной среде.
+// Лимит строк, чтобы прокрутка не забила лог
+let logBudget = 200;
+function debug(msg) {
+  if (logBudget <= 0) return;
+  logBudget--;
+  log(msg);
+  if (logBudget === 0) log("cask: лимит отладочного лога исчерпан");
+}
+
+// Сначала обычный вызов, при ошибке или пустом ответе valueForKey:
+function read(obj, name) {
+  try {
+    const v = obj[name]();
+    if (v !== undefined) return v;
+  } catch (err) {
+    debug("cask: " + name + "() не работает: " + err);
+  }
+  try {
+    return obj.valueForKey_(name);
+  } catch (err) {
+    debug("cask: valueForKey " + name + " не работает: " + err);
+  }
+  return undefined;
+}
+
+function setAlpha(obj, value) {
+  try {
+    obj.setAlpha_(value);
+  } catch (err) {
+    debug("cask: setAlpha_ не работает: " + err);
+    obj.setValue_forKey_(value, "alpha");
+  }
+}
+
+// Адрес из description или String(obj); null, если адреса нет
 function keyOf(obj) {
-  const text = String(obj.description());
-  const match = text.match(/0x[0-9a-fA-F]+/);
-  return match ? match[0] : text;
+  let text = String(read(obj, "description"));
+  let match = text.match(/0x[0-9a-fA-F]+/);
+  if (!match) {
+    try {
+      text = String(obj);
+      match = text.match(/0x[0-9a-fA-F]+/);
+    } catch (err) {
+      debug("cask: String(obj) не работает: " + err);
+    }
+  }
+  if (match) return match[0];
+  debug("cask: нет адреса, description=" + text);
+  return null;
 }
 
 function toArray(list) {
   if (!list) return [];
-  // Требуется проверка в реальной среде: JS-массив или NSArray
   if (Array.isArray(list)) return list;
+  const n = Number(read(list, "count"));
+  if (!(n >= 0)) {
+    debug("cask: неизвестный тип списка: " + typeof list);
+    return [];
+  }
   const out = [];
-  const n = list.count();
   for (let i = 0; i < n; i++) out.push(list.objectAtIndex_(i));
   return out;
 }
@@ -46,7 +93,6 @@ function readPrefs() {
   const e = pref("enabled");
   enabled = e === undefined || e === null ? true : !(e === false || e === 0 || e === "0");
   const d = Number(pref("duration"));
-  // Нет значения или 0: берём стандартное, иначе ограничиваем диапазон
   duration = d > 0
     ? Math.min(MAX_DURATION, Math.max(MIN_DURATION, Math.round(d)))
     : DEFAULT_DURATION;
@@ -65,7 +111,8 @@ function tick() {
     const t = Math.min(1, (now - a.start) / a.duration);
     const eased = 1 - (1 - t) * (1 - t); // ease-out
     try {
-      a.cell.setAlpha_(a.alpha * eased);
+      setAlpha(a.cell, a.alpha * eased);
+      if (t >= 1) debug("cask: готово " + key + " alpha=" + read(a.cell, "alpha"));
     } catch (err) {
       log("cask: ячейка недоступна: " + err);
       anims.delete(key);
@@ -73,35 +120,58 @@ function tick() {
     }
     if (t >= 1) anims.delete(key);
   }
-  // Без активных анимаций таймер не нужен
   if (anims.size === 0) stopAnimation();
 }
 
 function fadeIn(cell, key) {
   const running = anims.get(key);
-  // При повторном запуске сохраняем исходную alpha, а не промежуточную
-  const alpha = running ? running.alpha : cell.alpha();
-  if (alpha <= 0) return; // прозрачную изначально ячейку не трогаем
+  let alpha = running ? running.alpha : Number(read(cell, "alpha"));
+  debug("cask: alpha до анимации=" + alpha);
+  if (!Number.isFinite(alpha)) alpha = 1; // прочитать не удалось
+  if (alpha <= 0) {
+    debug("cask: пропуск, alpha=0 " + key);
+    return;
+  }
+  debug("cask: fadeIn " + key);
   anims.set(key, { cell, alpha, start: Date.now(), duration });
-  cell.setAlpha_(0);
+  setAlpha(cell, 0);
+  // Проверка записи: здесь должно быть 0
+  debug("cask: после записи alpha=" + read(cell, "alpha"));
   if (!stopTicker) stopTicker = every(FRAME, tick);
 }
 
 // ---------- Поиск появившихся ячеек ----------
 
 function processTable(table, tableKey) {
-  if (!table.window()) {
+  const inWindow = !!read(table, "window");
+  debug("cask: processTable window=" + inWindow);
+  if (!inWindow) {
     visible.delete(tableKey);
     return;
   }
+  const cells = toArray(read(table, "visibleCells"));
+  debug("cask: visibleCells count=" + cells.length);
+  debug("cask: таблица hidden=" + read(table, "isHidden") +
+        " alpha=" + read(table, "alpha") + " " + read(table, "description"));
+
+  // Объект можно брать ключом, только если обёртка не меняется
+  let again = null;
   const before = visible.get(tableKey) || new Set();
   const now = new Set();
-  for (const cell of toArray(table.visibleCells())) {
-    const key = keyOf(cell);
+  cells.forEach((cell, i) => {
+    let key = keyOf(cell);
+    if (key === null) {
+      again = again || toArray(read(table, "visibleCells"));
+      if (again[i] !== cell) {
+        debug("cask: нет устойчивого ключа, ячейка пропущена");
+        return;
+      }
+      key = cell;
+    }
+    debug("cask: cell key=" + String(typeof key === "string" ? key : "объект"));
     now.add(key);
-    // Анимируем только те, которых не было в прошлом проходе
     if (!before.has(key)) fadeIn(cell, key);
-  }
+  });
   visible.set(tableKey, now);
 }
 
@@ -121,7 +191,9 @@ function flush() {
 
 // Вызовы за один проход run loop объединяются в один after
 function enqueue(table) {
-  queue.set(keyOf(table), table);
+  const key = keyOf(table);
+  if (key === null) return;
+  queue.set(key, table);
   if (scheduled) return;
   scheduled = true;
   after(0, flush);
@@ -133,7 +205,7 @@ function restore() {
   stopAnimation();
   for (const a of anims.values()) {
     try {
-      a.cell.setAlpha_(a.alpha);
+      setAlpha(a.cell, a.alpha);
     } catch (err) {
       log("cask: не удалось восстановить alpha: " + err);
     }
