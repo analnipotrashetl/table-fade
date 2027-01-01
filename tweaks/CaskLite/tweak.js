@@ -1,144 +1,135 @@
-// Icon Spin 1.0.1: вращение иконок главного экрана без хуков.
-//
-// Двойной тап убран: хук touchesEnded:withEvent: ронял SpringBoard.
-// Запуск: переключите настройку «Крутить» (или выключите и включите
-// твик), затем за 4 секунды перейдите на главный экран.
-// jinsb должен оставаться запущенным в фоне.
+// Icon Spin 1.0.2: автоспин по таймеру. Хуков нет.
 
-const DELAY = 4; // секунды, чтобы успеть выйти на главный экран
-const FPS = 30;  // сообщения идут по каждой иконке, 30 кадров легче
+const FRAME = 1 / 60; // если дёргается, поставить 1 / 30
 
 let switchOn = true;
 let enabled = true;
 let duration = 2000;
-let pending = false;
-let lastTrigger;
-let stopTicker = null;
-let icons = [];         // { view, original, layerMode }
+let interval = 5000;
+let generation = 0;   // отменяет уже поставленный after
+let stopSpin = null;  // стоп-функция анимации
+let stopRepeat = null; // стоп-функция интервала
+let icons = [];       // { view, original }
+
+function clamp(value, min, max, fallback) {
+  const n = Number(value);
+  return n > 0 ? Math.min(max, Math.max(min, n)) : fallback;
+}
 
 function readPrefs() {
   const e = pref("enabled");
   enabled = !(e === false || e === 0 || e === "0");
-  const d = Number(pref("duration"));
-  duration = d > 0 ? Math.min(5000, Math.max(500, d)) : 2000;
+  duration = clamp(pref("duration"), 500, 5000, 2000);
+  interval = clamp(pref("interval"), 3000, 10000, 5000);
 }
 
-// transform читаем сообщением; если пришёл не массив из 6 чисел,
-// считаем исходным единичный
+// Не массив из 6 чисел или ошибка: считаем transform единичным
 function readTransform(view) {
   try {
     const t = view.transform();
     if (Array.isArray(t) && t.length === 6) return t.slice();
-    log("spin: transform не массив: " + typeof t);
+    log("spin: transform не массив");
   } catch (err) {
-    log("spin: transform() не работает: " + err);
+    log("spin: transform не прочитан: " + err);
   }
   return [1, 0, 0, 1, 0, 0];
 }
 
-function apply(icon, angle) {
-  if (!icon.layerMode) {
-    try {
-      const c = Math.cos(angle), s = Math.sin(angle);
-      const [a, b, cc, d, tx, ty] = icon.original;
-      // поворот, умноженный на исходную матрицу
-      icon.view.setTransform_([c * a + s * cc, c * b + s * d,
-                               c * cc - s * a, c * d - s * b, tx, ty]);
-      return;
-    } catch (err) {
-      log("spin: setTransform_ не работает: " + err);
-      icon.layerMode = true;
-    }
-  }
-  icon.view.layer().setValue_forKeyPath_(angle, "transform.rotation.z");
-}
-
-function stop() {
-  if (!stopTicker) return;
-  stopTicker();
-  stopTicker = null;
+function finish() {
+  if (!stopSpin) return;
+  try { stopSpin(); } catch (err) { log("spin: таймер: " + err); }
+  stopSpin = null;
   for (const icon of icons) {
     try {
-      if (icon.layerMode) apply(icon, 0);
-      else icon.view.setTransform_(icon.original);
+      icon.view.setTransform_(icon.original);
     } catch (err) {
-      log("spin: не удалось восстановить: " + err);
+      log("spin: не восстановлено: " + err);
     }
   }
   icons = [];
   log("spin: стоп");
 }
 
-function start() {
-  if (stopTicker) return; // уже вращаются
-  const all = views("SBIconView") || [];
-  icons = [];
-  for (const view of all) {
-    try {
-      if (!view.window()) continue;
-    } catch (err) {
-      log("spin: window() не работает: " + err);
-    }
-    icons.push({ view, original: readTransform(view), layerMode: false });
-  }
-  log("spin: найдено иконок: " + icons.length);
-  if (!icons.length) return;
+function spin() {
+  try {
+    // пока идёт прошлое вращение, новое не начинаем
+    if (!switchOn || !enabled || stopSpin) return;
+    icons = (views("SBIconView") || []).map(view => ({ view, original: readTransform(view) }));
+    log("spin: найдено иконок: " + icons.length);
+    if (!icons.length) return;
 
-  log("spin: старт");
-  const begin = Date.now();
-  const total = duration;
-  const turns = Math.max(1, Math.round(total / 1000));
-  let checked = false;
+    const begin = Date.now();
+    const total = duration;
+    const turns = Math.max(1, Math.round(total / 1000));
+    log("spin: старт");
 
-  stopTicker = every(1 / FPS, () => {
-    const t = Math.min(1, (Date.now() - begin) / total);
-    if (t >= 1) return stop();
-    // целое число оборотов с плавным разгоном и торможением
-    const eased = t * t * (3 - 2 * t);
-    const angle = 2 * Math.PI * turns * eased;
-    for (const icon of icons) {
+    stopSpin = every(FRAME, () => {
       try {
-        apply(icon, angle);
+        const t = Math.min(1, (Date.now() - begin) / total);
+        if (t >= 1) return finish();
+        const angle = 2 * Math.PI * turns * t * t * (3 - 2 * t);
+        const c = Math.cos(angle), s = Math.sin(angle);
+        for (const { view, original } of icons) {
+          const [a, b, cc, d, tx, ty] = original;
+          view.setTransform_([c * a + s * cc, c * b + s * d,
+                              c * cc - s * a, c * d - s * b, tx, ty]);
+        }
       } catch (err) {
-        log("spin: ошибка вращения: " + err);
-        return stop();
+        log("spin: ошибка кадра: " + err);
+        finish();
       }
-    }
-    if (!checked && t > 0.2) {
-      checked = true;
-      log("spin: проверка transform: " + JSON.stringify(readTransform(icons[0].view)));
-    }
-  });
+    });
+  } catch (err) {
+    log("spin: ошибка старта: " + err);
+  }
 }
 
-// Отложенный запуск; повторные переключения не накапливаются
+function cancel() {
+  generation++;
+  if (stopRepeat) stopRepeat();
+  stopRepeat = null;
+  finish();
+}
+
+// Первый запуск через 3 с, дальше каждые interval мс
 function schedule() {
-  if (pending) return;
-  pending = true;
-  log("spin: запуск через " + DELAY + " с");
-  after(DELAY, () => {
-    pending = false;
+  try {
+    cancel();
     if (!switchOn || !enabled) return;
-    try { start(); } catch (err) { log("spin: ошибка старта: " + err); }
-  });
+    const mine = generation;
+    after(3, () => {
+      if (mine !== generation) return;
+      spin();
+      stopRepeat = every(interval / 1000, spin);
+    });
+    log("spin: расписание, интервал " + interval + " мс");
+  } catch (err) {
+    log("spin: ошибка расписания: " + err);
+  }
 }
 
 onSwitch(on => {
-  switchOn = on;
-  if (on) schedule();
-  else stop();
-});
-
-onPrefs(() => {
-  readPrefs();
-  if (!enabled) stop();
-  const trigger = String(pref("spin"));
-  if (trigger !== lastTrigger) {
-    lastTrigger = trigger;
-    if (switchOn && enabled) schedule();
+  try {
+    switchOn = on;
+    if (on) schedule();
+    else cancel();
+  } catch (err) {
+    log("spin: onSwitch: " + err);
   }
 });
 
-readPrefs();
-lastTrigger = String(pref("spin"));
-log("spin: готов");
+onPrefs(() => {
+  try {
+    readPrefs();
+    schedule();
+  } catch (err) {
+    log("spin: onPrefs: " + err);
+  }
+});
+
+try {
+  readPrefs();
+  schedule();
+} catch (err) {
+  log("spin: ошибка запуска: " + err);
+}
