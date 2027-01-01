@@ -1,19 +1,18 @@
-// Icon Spin: двойной тап по пустому месту главного экрана вращает иконки.
+// Icon Spin 1.0.1: вращение иконок главного экрана без хуков.
 //
-// Новый UITapGestureRecognizer не создаётся: в описании API нет способа
-// сделать target со своим методом. Вместо этого считаем два касания по
-// touchesEnded:withEvent: (вызывается раз на тап, не во время прокрутки).
-// Какой из классов получает тап в iOS 27, нужно проверить по логу.
+// Двойной тап убран: хук touchesEnded:withEvent: ронял SpringBoard.
+// Запуск: переключите настройку «Крутить» (или выключите и включите
+// твик), затем за 4 секунды перейдите на главный экран.
+// jinsb должен оставаться запущенным в фоне.
 
-const TAP_CLASSES = ["SBIconListView", "SBIconScrollView", "SBHomeScreenView"];
-const TAP_WINDOW = 350; // мс между двумя тапами
-const SAME_TAP = 60;    // мс: один тап, прошедший по цепочке responder
-const FPS = 60;         // если дёргается, поставить 30
+const DELAY = 4; // секунды, чтобы успеть выйти на главный экран
+const FPS = 30;  // сообщения идут по каждой иконке, 30 кадров легче
 
 let switchOn = true;
 let enabled = true;
 let duration = 2000;
-let lastTap = 0;
+let pending = false;
+let lastTrigger;
 let stopTicker = null;
 let icons = [];         // { view, original, layerMode }
 
@@ -112,57 +111,34 @@ function start() {
   });
 }
 
-// Тап мог прийти от иконки: такие пропускаем
-function fromIcon(touches) {
-  try {
-    const text = String(touches.anyObject().view().description());
-    return /IconView|IconImageView/.test(text);
-  } catch (err) {
-    log("spin: не удалось проверить цель тапа: " + err);
-    return false;
-  }
-}
-
-function onTap(name, touches) {
-  if (!switchOn || !enabled) return;
-  const now = Date.now();
-  if (now - lastTap < SAME_TAP) return;
-  if (fromIcon(touches)) { lastTap = 0; return; }
-  log("spin: тап (" + name + ")");
-  if (now - lastTap <= TAP_WINDOW) {
-    lastTap = 0;
-    after(0, () => {
-      try { start(); } catch (err) { log("spin: ошибка старта: " + err); }
-    });
-  } else {
-    lastTap = now;
-  }
-}
-
-for (const name of TAP_CLASSES) {
-  try {
-    if (!cls(name)) {
-      log("spin: нет класса " + name);
-      continue;
-    }
-    log("spin: класс " + name + ", на экране: " + (views(name) || []).length);
-    hook(name, "touchesEnded:withEvent:", (self, orig, touches, event) => {
-      orig(touches, event);
-      try { onTap(name, touches); } catch (err) { log("spin: ошибка тапа: " + err); }
-    });
-  } catch (err) {
-    log("spin: хук " + name + " не установлен: " + err);
-  }
+// Отложенный запуск; повторные переключения не накапливаются
+function schedule() {
+  if (pending) return;
+  pending = true;
+  log("spin: запуск через " + DELAY + " с");
+  after(DELAY, () => {
+    pending = false;
+    if (!switchOn || !enabled) return;
+    try { start(); } catch (err) { log("spin: ошибка старта: " + err); }
+  });
 }
 
 onSwitch(on => {
   switchOn = on;
-  if (!on) stop();
+  if (on) schedule();
+  else stop();
 });
 
 onPrefs(() => {
   readPrefs();
   if (!enabled) stop();
+  const trigger = String(pref("spin"));
+  if (trigger !== lastTrigger) {
+    lastTrigger = trigger;
+    if (switchOn && enabled) schedule();
+  }
 });
 
 readPrefs();
+lastTrigger = String(pref("spin"));
+log("spin: готов");
