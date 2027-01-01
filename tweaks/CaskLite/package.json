@@ -1,0 +1,18 @@
+{
+  "id": "com.user.casklite",
+  "name": "Cask 2 Lite",
+  "version": "1.0.0",
+  "description": "Fade для ячеек UITableView только внутри SpringBoard",
+  "prefs": [
+    { "key": "enabled", "title": "Включено", "kind": "switch", "default": true },
+    {
+      "key": "duration",
+      "title": "Длительность, мс",
+      "kind": "slider",
+      "min": 100,
+      "max": 1250,
+      "step": 1,
+      "default": 333
+    }
+  ]
+}
