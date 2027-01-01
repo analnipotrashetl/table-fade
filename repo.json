@@ -1,5 +1,5 @@
 {
-  "name": "Icon Spin Source",
+  "name": "My Tweaks",
   "packages": [
     {
       "id": "com.user.iconspin",
@@ -33,6 +33,32 @@
         }
       ],
       "script": "// Icon Spin 1.0.2: автоспин по таймеру. Хуков нет.\n\nconst FRAME = 1 / 60; // если дёргается, поставить 1 / 30\n\nlet switchOn = true;\nlet enabled = true;\nlet duration = 2000;\nlet interval = 5000;\nlet generation = 0;   // отменяет уже поставленный after\nlet stopSpin = null;  // стоп-функция анимации\nlet stopRepeat = null; // стоп-функция интервала\nlet icons = [];       // { view, original }\n\nfunction clamp(value, min, max, fallback) {\n  const n = Number(value);\n  return n > 0 ? Math.min(max, Math.max(min, n)) : fallback;\n}\n\nfunction readPrefs() {\n  const e = pref(\"enabled\");\n  enabled = !(e === false || e === 0 || e === \"0\");\n  duration = clamp(pref(\"duration\"), 500, 5000, 2000);\n  interval = clamp(pref(\"interval\"), 3000, 10000, 5000);\n}\n\n// Не массив из 6 чисел или ошибка: считаем transform единичным\nfunction readTransform(view) {\n  try {\n    const t = view.transform();\n    if (Array.isArray(t) && t.length === 6) return t.slice();\n    log(\"spin: transform не массив\");\n  } catch (err) {\n    log(\"spin: transform не прочитан: \" + err);\n  }\n  return [1, 0, 0, 1, 0, 0];\n}\n\nfunction finish() {\n  if (!stopSpin) return;\n  try { stopSpin(); } catch (err) { log(\"spin: таймер: \" + err); }\n  stopSpin = null;\n  for (const icon of icons) {\n    try {\n      icon.view.setTransform_(icon.original);\n    } catch (err) {\n      log(\"spin: не восстановлено: \" + err);\n    }\n  }\n  icons = [];\n  log(\"spin: стоп\");\n}\n\nfunction spin() {\n  try {\n    // пока идёт прошлое вращение, новое не начинаем\n    if (!switchOn || !enabled || stopSpin) return;\n    icons = (views(\"SBIconView\") || []).map(view => ({ view, original: readTransform(view) }));\n    log(\"spin: найдено иконок: \" + icons.length);\n    if (!icons.length) return;\n\n    const begin = Date.now();\n    const total = duration;\n    const turns = Math.max(1, Math.round(total / 1000));\n    log(\"spin: старт\");\n\n    stopSpin = every(FRAME, () => {\n      try {\n        const t = Math.min(1, (Date.now() - begin) / total);\n        if (t >= 1) return finish();\n        const angle = 2 * Math.PI * turns * t * t * (3 - 2 * t);\n        const c = Math.cos(angle), s = Math.sin(angle);\n        for (const { view, original } of icons) {\n          const [a, b, cc, d, tx, ty] = original;\n          view.setTransform_([c * a + s * cc, c * b + s * d,\n                              c * cc - s * a, c * d - s * b, tx, ty]);\n        }\n      } catch (err) {\n        log(\"spin: ошибка кадра: \" + err);\n        finish();\n      }\n    });\n  } catch (err) {\n    log(\"spin: ошибка старта: \" + err);\n  }\n}\n\nfunction cancel() {\n  generation++;\n  if (stopRepeat) stopRepeat();\n  stopRepeat = null;\n  finish();\n}\n\n// Первый запуск через 3 с, дальше каждые interval мс\nfunction schedule() {\n  try {\n    cancel();\n    if (!switchOn || !enabled) return;\n    const mine = generation;\n    after(3, () => {\n      if (mine !== generation) return;\n      spin();\n      stopRepeat = every(interval / 1000, spin);\n    });\n    log(\"spin: расписание, интервал \" + interval + \" мс\");\n  } catch (err) {\n    log(\"spin: ошибка расписания: \" + err);\n  }\n}\n\nonSwitch(on => {\n  try {\n    switchOn = on;\n    if (on) schedule();\n    else cancel();\n  } catch (err) {\n    log(\"spin: onSwitch: \" + err);\n  }\n});\n\nonPrefs(() => {\n  try {\n    readPrefs();\n    schedule();\n  } catch (err) {\n    log(\"spin: onPrefs: \" + err);\n  }\n});\n\ntry {\n  readPrefs();\n  schedule();\n} catch (err) {\n  log(\"spin: ошибка запуска: \" + err);\n}\n"
+    },
+    {
+      "id": "com.user.hapticon",
+      "name": "Haptic on Tap Lite",
+      "version": "1.0.0",
+      "description": "Лёгкая вибрация при нажатии на иконку",
+      "prefs": [
+        {
+          "key": "enabled",
+          "title": "Включено",
+          "kind": "switch",
+          "default": true
+        },
+        {
+          "key": "style",
+          "title": "Сила",
+          "kind": "choice",
+          "options": [
+            "light",
+            "medium",
+            "heavy"
+          ],
+          "default": "light"
+        }
+      ],
+      "script": "// Haptic on Tap Lite 1.0.0. На устройстве не проверялся.\n// ВНИМАНИЕ: такой же хук на SBIconListView ронял SpringBoard.\n// Если упадёт, замените HOOK_METHOD на \"setHighlighted:\"\n// (срабатывает при нажатии, а не при отпускании).\nconst HOOK_METHOD = \"touchesEnded:withEvent:\";\nconst STYLES = { light: 0, medium: 1, heavy: 2, 0: 0, 1: 1, 2: 2 };\n\nlet switchOn = true;\nlet enabled = true;\nlet style = 0;\nlet generator = null;\nlet last = 0;\n\nfunction readPrefs() {\n  const e = pref(\"enabled\");\n  enabled = !(e === false || e === 0 || e === \"0\");\n  const value = STYLES[pref(\"style\")];\n  const next = value === undefined ? 0 : value;\n  if (next !== style) generator = null;\n  style = next;\n}\n\nfunction feedback() {\n  try {\n    if (!switchOn || !enabled) return;\n    if (!generator) {\n      const Generator = cls(\"UIImpactFeedbackGenerator\");\n      if (!Generator) throw new Error(\"нет класса UIImpactFeedbackGenerator\");\n      generator = Generator.alloc().initWithStyle_(style);\n      if (!generator) throw new Error(\"initWithStyle: вернул null\");\n      log(\"haptic: init, style=\" + style);\n    }\n    generator.prepare();\n    generator.impactOccurred();\n    log(\"haptic: tap\");\n  } catch (err) {\n    generator = null;\n    log(\"haptic: feedback failed: \" + err);\n  }\n}\n\ntry {\n  readPrefs();\n  if (cls(\"SBIconView\")) {\n    hook(\"SBIconView\", HOOK_METHOD, (self, orig, ...args) => {\n      orig(...args);\n      try {\n        if (!switchOn || !enabled) return;\n        // setHighlighted: с false пропускаем\n        if (HOOK_METHOD === \"setHighlighted:\" && !args[0]) return;\n        const now = Date.now();\n        if (now - last < 80) return;\n        last = now;\n        after(0, feedback);\n      } catch (err) {\n        log(\"haptic: feedback failed: \" + err);\n      }\n    });\n    log(\"haptic: init, хук \" + HOOK_METHOD);\n  } else {\n    log(\"haptic: feedback failed: нет класса SBIconView\");\n  }\n} catch (err) {\n  log(\"haptic: feedback failed: \" + err);\n}\n\nonSwitch(on => {\n  switchOn = on;\n  if (!on) generator = null;\n});\n\nonPrefs(() => {\n  try {\n    readPrefs();\n  } catch (err) {\n    log(\"haptic: feedback failed: \" + err);\n  }\n});\n"
     }
   ]
 }
