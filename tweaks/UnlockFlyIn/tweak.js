@@ -1,63 +1,56 @@
-// UnlockFlyIn: пружина "вылета" иконок после разблокировки.
-// Имена взяты из runtime-заголовков iOS 18; на iOS 27 проверяйте по логу.
-// Хуки меняют только возвращаемые значения, поэтому откатывать нечего.
-
+// UnlockFlyIn 0.1.1
 const TARGET = "SBCoverSheetPresentationManager";
-const seen = {}; // что уже записано в лог
+const seen = {};
 
+// Если настройка не пришла, берём значение по умолчанию
+function on(key) {
+  const v = pref(key);
+  return v === undefined || v === null || Number(v) !== 0;
+}
 function num(key, fallback) {
   const v = Number(pref(key));
   return isFinite(v) && v > 0 ? v : fallback;
 }
-
-function logOnce(key, text) {
-  if (!pref("debug") || seen[key] === text) return;
+function note(key, text) {
+  if (!on("debug") || seen[key] === text) return;
   seen[key] = text;
   log("UnlockFlyIn " + key + ": " + text);
 }
 
-// change(v, s, b): s = скорость, b = пружинистость
 function tune(selector, change) {
-  try {
-    hook(TARGET, selector, (self, orig) => {
-      const v = orig();
-      if (!pref("enabled") || !(Number(v) > 0)) return v;
-      const out = change(Number(v), num("speed", 1), num("bounce", 1));
-      logOnce(selector, v + " -> " + out);
-      return out;
-    });
-  } catch (e) {
-    log("UnlockFlyIn: нет хука " + selector + ": " + e);
-  }
+  hook(TARGET, selector, (self, orig) => {
+    const v = orig();
+    if (!on("enabled") || !(Number(v) > 0)) {
+      note(selector, "вызван, без изменений: " + v);
+      return v;
+    }
+    const out = change(Number(v), num("speed", 0.85), num("bounce", 1.15));
+    note(selector, v + " -> " + out);
+    return out;
+  });
 }
 
-// Меньше коэффициент затухания = сильнее отскок (не ниже 0.3)
 const damp = (v, s, b) => (b === 1 ? v : Math.max(0.3, v / b));
 
 if (!cls(TARGET)) {
-  log("UnlockFlyIn: класс " + TARGET + " не найден");
+  log("UnlockFlyIn: класс не найден");
 } else {
-  // Пружина tension/friction (обычная разблокировка)
   tune("iconFlyInTension", (v, s) => v * s * s);
   tune("iconFlyInFriction", (v, s, b) => (v * s) / b);
-
-  // Пружина response/damping (интерактивный свайп)
   tune("iconFlyInInteractiveResponseMin", (v, s) => v / s);
   tune("iconFlyInInteractiveResponseMax", (v, s) => v / s);
   tune("iconFlyInInteractiveDampingRatioMin", damp);
   tune("iconFlyInInteractiveDampingRatioMax", damp);
+  log("UnlockFlyIn 0.1.1: хуки поставлены, enabled=" + pref("enabled") +
+      " speed=" + pref("speed") + " bounce=" + pref("bounce"));
 
-  // Диагностика: описание объекта настроек (ничего не меняет)
+  // Сразу показываем настоящие настройки вылета этой версии iOS
   try {
-    hook(TARGET, "flyInSettings", (self, orig) => {
-      const settings = orig();
-      if (settings && pref("debug") && !seen.dump) {
-        seen.dump = true;
-        log("UnlockFlyIn flyInSettings: " + settings.call("description"));
-      }
-      return settings;
-    });
+    const manager = cls(TARGET).call("sharedInstance");
+    const settings = manager && manager.call("flyInSettings");
+    log("UnlockFlyIn flyInSettings: " +
+        (settings ? settings.call("description") : "нет объекта"));
   } catch (e) {
-    log("UnlockFlyIn: нет хука flyInSettings: " + e);
+    log("UnlockFlyIn: настройки прочитать не удалось: " + e);
   }
 }
