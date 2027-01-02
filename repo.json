@@ -9,8 +9,37 @@
       "author": "analnipotrashetl",
       "description": "Вылет иконок после разблокировки",
       "section": "Lock Screen",
-      "file": "packages/com.tablefade.unlockflyin-0.1.0.json",
-      "sha256": "07f495ce33466185617107e39abb9f8e63c9e7e7271101d1f46a838e41d76706"
+      "prefs": [
+        {
+          "key": "enabled",
+          "title": "Включить",
+          "kind": "switch",
+          "default": true
+        },
+        {
+          "key": "speed",
+          "title": "Скорость",
+          "kind": "slider",
+          "default": 0.85,
+          "min": 0.5,
+          "max": 1.5
+        },
+        {
+          "key": "bounce",
+          "title": "Пружинистость",
+          "kind": "slider",
+          "default": 1.15,
+          "min": 0.8,
+          "max": 1.6
+        },
+        {
+          "key": "debug",
+          "title": "Лог",
+          "kind": "switch",
+          "default": true
+        }
+      ],
+      "script": "const TARGET = \"SBCoverSheetPresentationManager\";\nconst seen = {}; // что уже записано в лог\nfunction num(key, fallback) {\n  const v = Number(pref(key));\n  return isFinite(v) && v > 0 ? v : fallback;\n}\nfunction logOnce(key, text) {\n  if (!pref(\"debug\") || seen[key] === text) return;\n  seen[key] = text;\n  log(\"UnlockFlyIn \" + key + \": \" + text);\n}\nfunction tune(selector, change) {\n  try {\n    hook(TARGET, selector, (self, orig) => {\n      const v = orig();\n      if (!pref(\"enabled\") || !(Number(v) > 0)) return v;\n      const out = change(Number(v), num(\"speed\", 1), num(\"bounce\", 1));\n      logOnce(selector, v + \" -> \" + out);\n      return out;\n    });\n  } catch (e) {\n    log(\"UnlockFlyIn: нет хука \" + selector + \": \" + e);\n  }\n}\nconst damp = (v, s, b) => (b === 1 ? v : Math.max(0.3, v / b));\nif (!cls(TARGET)) {\n  log(\"UnlockFlyIn: класс \" + TARGET + \" не найден\");\n} else {\n  tune(\"iconFlyInTension\", (v, s) => v * s * s);\n  tune(\"iconFlyInFriction\", (v, s, b) => (v * s) / b);\n  tune(\"iconFlyInInteractiveResponseMin\", (v, s) => v / s);\n  tune(\"iconFlyInInteractiveResponseMax\", (v, s) => v / s);\n  tune(\"iconFlyInInteractiveDampingRatioMin\", damp);\n  tune(\"iconFlyInInteractiveDampingRatioMax\", damp);\n  try {\n    hook(TARGET, \"flyInSettings\", (self, orig) => {\n      const settings = orig();\n      if (settings && pref(\"debug\") && !seen.dump) {\n        seen.dump = true;\n        log(\"UnlockFlyIn flyInSettings: \" + settings.call(\"description\"));\n      }\n      return settings;\n    });\n  } catch (e) {\n    log(\"UnlockFlyIn: нет хука flyInSettings: \" + e);\n  }\n}"
     }
   ]
 }
