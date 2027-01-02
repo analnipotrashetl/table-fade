@@ -1,12 +1,16 @@
 {
-  "id": "com.tablefade.unlockflyin",
-  "name": "UnlockFlyIn",
-  "version": "0.1.0",
-  "description": "Экспериментальная настройка анимации вылета иконок после разблокировки (ближе к ощущению iOS 18).",
-  "prefs": [
-    { "key": "enabled", "title": "Включить", "kind": "switch", "default": true },
-    { "key": "speed", "title": "Скорость (1.0 = штатная)", "kind": "slider", "default": 0.85, "min": 0.5, "max": 1.5 },
-    { "key": "bounce", "title": "Пружинистость (1.0 = штатная)", "kind": "slider", "default": 1.15, "min": 0.8, "max": 1.6 },
-    { "key": "debug", "title": "Писать значения в лог", "kind": "switch", "default": true }
+  "name": "table-fade",
+  "description": "Твики для jinsb",
+  "packages": [
+    {
+      "id": "com.tablefade.unlockflyin",
+      "name": "UnlockFlyIn",
+      "version": "0.1.0",
+      "author": "analnipotrashetl",
+      "description": "Вылет иконок после разблокировки",
+      "section": "Lock Screen",
+      "file": "packages/com.tablefade.unlockflyin-0.1.0.json",
+      "sha256": "07f495ce33466185617107e39abb9f8e63c9e7e7271101d1f46a838e41d76706"
+    }
   ]
 }
